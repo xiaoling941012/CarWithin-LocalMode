@@ -1,0 +1,114 @@
+name: CarWithin LocalMode experimental IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout upstream v1.0.6
+        uses: actions/checkout@v4
+        with:
+          repository: xmz28/CarWithin
+          ref: v1.0.6
+          persist-credentials: false
+      - name: Check and apply LocalMode patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/patch_local.py" <<'PY_PATCH'
+          #!/usr/bin/env python3
+          """Experimental CarWithin local-only patch. Run against the matching upstream source."""
+          import argparse
+          from pathlib import Path
+
+          MARK = '// LOCAL_MODE_EXPERIMENT_V1'
+          CHANGES = {
+              'App/ReceiverViewController.swift': [
+                  ('    private var localCarPlayAddress: String? {\n',
+                   '    '+MARK+'\n'
+                   '    private var localModeExperiment: Bool {\n'
+                   '        modeControl.selectedSegmentIndex == 1 && outputMode == .browser\n'
+                   '            && !videoOutputSwitch.isOn && ReceiverConfiguration.wifiIPv4Address() == nil\n'
+                   '    }\n'
+                   '    private var localCarPlayAddress: String? {\n'
+                   '        if localModeExperiment { return "127.0.0.1" }\n'),
+                  ('let requiresWiFiCredentials = needsNetworkDetails\n', 'let requiresWiFiCredentials = needsNetworkDetails && !localModeExperiment\n'),
+                  ('let saveWiFi = needsNetworkDetails\n', 'let saveWiFi = needsNetworkDetails && config.address != "127.0.0.1"\n'),
+                  ('try config.validate(requiresWiFiCredentials: requiresWiFiCredentials)', 'try config.validate(requiresLocalAddress: address != "127.0.0.1", requiresWiFiCredentials: requiresWiFiCredentials)'),
+                  ('            watchStartupAddress(address)\n', '            if address != "127.0.0.1" { watchStartupAddress(address) }\n'
+                   '            else { log("[LocalMode] Loopback experiment: 127.0.0.1; no external Wi-Fi parameters") }\n'),
+              ],
+              'App/SameDeviceProbe.swift': [
+                  ('        let wifi = try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)',
+                   '        '+MARK+'\n'
+                   '        let wifi: AccessoryMessages.WiFi? = configuration.address == "127.0.0.1"\n'
+                   '            ? nil : try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)\n'
+                   '        if wifi == nil { onLog?("[LocalMode] Sending session request without Wi-Fi group") }'),
+              ],
+          }
+
+          def main():
+              p=argparse.ArgumentParser(description=__doc__)
+              p.add_argument('root', type=Path, help='CarWithin source folder')
+              p.add_argument('--check', action='store_true', help='check exact anchors without editing')
+              p.add_argument('--restore', action='store_true', help='restore backups, only if still patched')
+              a=p.parse_args(); staged=[]
+              for name, edits in CHANGES.items():
+                  f=a.root/name; backup=f.with_name(f.name+'.localmode.bak')
+                  s=f.read_text(encoding='utf-8')
+                  if a.restore:
+                      if not backup.is_file() or MARK not in s: raise SystemExit(f'Cannot restore safely: {f}')
+                      original=backup.read_text(encoding='utf-8')
+                      expected=original
+                      for old,new in edits:
+                          if expected.count(old)!=1: raise SystemExit(f'Backup anchor mismatch: {f}')
+                          expected=expected.replace(old,new,1)
+                      if expected!=s: raise SystemExit(f'File changed since patch; restore manually: {f}')
+                      staged.append((f,backup,s,original)); continue
+                  if MARK in s or backup.exists(): raise SystemExit(f'Already patched or backup exists: {f}')
+                  updated=s
+                  for old,new in edits:
+                      if updated.count(old)!=1: raise SystemExit(f'Anchor mismatch in {f}: {old[:100]!r}. No files modified.')
+                      updated=updated.replace(old,new,1)
+                  staged.append((f,backup,s,updated))
+              if a.check:
+                  print('All anchors verified; no files changed.'); return
+              for f,backup,original,updated in staged:
+                  if not a.restore: backup.write_text(original,encoding='utf-8')
+                  f.write_text(updated,encoding='utf-8')
+                  if a.restore: backup.unlink()
+                  print(f'Updated {f}')
+              print('Restored.' if a.restore else 'Experimental source patch applied. No iOS build or device test performed.')
+          if __name__=='__main__': main()
+          PY_PATCH
+          python3 "$RUNNER_TEMP/patch_local.py" . --check
+          python3 "$RUNNER_TEMP/patch_local.py" .
+          find App -name '*.localmode.bak' -delete
+      - name: Build unsigned iOS application
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          python3 Tools/generate_project.py
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO PRODUCT_BUNDLE_IDENTIFIER=com.hanlinzhou.SameDeviceCarPlayPoC -derivedDataPath build/source
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apps=(build/source/Build/Products/Release-iphoneos/*.app)
+          if [ "${#apps[@]}" -ne 1 ]; then
+            echo "Expected exactly one app, found ${#apps[@]}"; exit 1
+          fi
+          mkdir -p package/Payload
+          ditto "${apps[0]}" "package/Payload/$(basename "${apps[0]}")"
+          (cd package && /usr/bin/zip -qry ../CarWithin-LocalMode-v0.1-unsigned.ipa Payload)
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin-LocalMode-unsigned
+          path: CarWithin-LocalMode-v0.1-unsigned.ipa
+          if-no-files-found: error
