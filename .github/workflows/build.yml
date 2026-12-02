@@ -1,4 +1,4 @@
-name: CarWithin LocalMode experimental IPA
+name: CarWithin LocalMode v0.2 experimental IPA
 on:
   workflow_dispatch:
 permissions:
@@ -24,31 +24,162 @@ jobs:
           import argparse
           from pathlib import Path
 
-          MARK = '// LOCAL_MODE_EXPERIMENT_V1'
-          CHANGES = {
-              'App/ReceiverViewController.swift': [
-                  ('    private var localCarPlayAddress: String? {\n',
-                   '    '+MARK+'\n'
-                   '    private var localModeExperiment: Bool {\n'
-                   '        modeControl.selectedSegmentIndex == 1 && outputMode == .browser\n'
-                   '            && !videoOutputSwitch.isOn && ReceiverConfiguration.wifiIPv4Address() == nil\n'
-                   '    }\n'
-                   '    private var localCarPlayAddress: String? {\n'
-                   '        if localModeExperiment { return "127.0.0.1" }\n'),
-                  ('let requiresWiFiCredentials = needsNetworkDetails\n', 'let requiresWiFiCredentials = needsNetworkDetails && !localModeExperiment\n'),
-                  ('let saveWiFi = needsNetworkDetails\n', 'let saveWiFi = needsNetworkDetails && config.address != "127.0.0.1"\n'),
-                  ('try config.validate(requiresWiFiCredentials: requiresWiFiCredentials)', 'try config.validate(requiresLocalAddress: address != "127.0.0.1", requiresWiFiCredentials: requiresWiFiCredentials)'),
-                  ('            watchStartupAddress(address)\n', '            if address != "127.0.0.1" { watchStartupAddress(address) }\n'
-                   '            else { log("[LocalMode] Loopback experiment: 127.0.0.1; no external Wi-Fi parameters") }\n'),
-              ],
-              'App/SameDeviceProbe.swift': [
-                  ('        let wifi = try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)',
-                   '        '+MARK+'\n'
-                   '        let wifi: AccessoryMessages.WiFi? = configuration.address == "127.0.0.1"\n'
-                   '            ? nil : try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)\n'
-                   '        if wifi == nil { onLog?("[LocalMode] Sending session request without Wi-Fi group") }'),
-              ],
-          }
+          MARK = '// LOCAL_MODE_EXPERIMENT_V2'
+          CHANGES = {'App/ReceiverViewController.swift': [('    private var localCarPlayAddress: String? {\n',
+                                                 '    // LOCAL_MODE_EXPERIMENT_V2\n'
+                                                 '    private var localModeExperiment: Bool {\n'
+                                                 '        localModeExperimentSwitch.isOn && '
+                                                 'modeControl.selectedSegmentIndex == 1 && outputMode == .browser\n'
+                                                 '            && !videoOutputSwitch.isOn\n'
+                                                 '    }\n'
+                                                 '    private var localCarPlayAddress: String? {\n'
+                                                 '        if localModeExperiment { return "127.0.0.1" }\n'),
+                                                ('let requiresWiFiCredentials = needsNetworkDetails\n',
+                                                 'let requiresWiFiCredentials = needsNetworkDetails && '
+                                                 '!localModeExperiment\n'),
+                                                ('let saveWiFi = needsNetworkDetails\n',
+                                                 'let saveWiFi = needsNetworkDetails && config.address != '
+                                                 '"127.0.0.1"\n'),
+                                                ('try config.validate(requiresWiFiCredentials: '
+                                                 'requiresWiFiCredentials)',
+                                                 'try config.validate(requiresLocalAddress: address != "127.0.0.1", '
+                                                 'requiresWiFiCredentials: requiresWiFiCredentials)'),
+                                                ('            watchStartupAddress(address)\n',
+                                                 '            if address != "127.0.0.1" { watchStartupAddress(address) '
+                                                 '}\n'
+                                                 '            else { log("[LocalMode] Loopback experiment: 127.0.0.1; '
+                                                 'no external Wi-Fi parameters") }\n'),
+                                                ('    private let bluetoothSetupSwitch = UISwitch()\n',
+                                                 '    private let bluetoothSetupSwitch = UISwitch()\n'
+                                                 '    private let localModeExperimentSwitch = UISwitch()\n'),
+                                                ('        bluetoothSetupSwitch.addTarget(self, action: '
+                                                 '#selector(modeChanged), for: .valueChanged)\n',
+                                                 '        bluetoothSetupSwitch.addTarget(self, action: '
+                                                 '#selector(modeChanged), for: .valueChanged)\n'
+                                                 '        localModeExperimentSwitch.isOn = '
+                                                 'UserDefaults.standard.bool(forKey: "localModeExperimentV2")\n'
+                                                 '        localModeExperimentSwitch.addTarget(self, action: '
+                                                 '#selector(localModeChanged), for: .valueChanged)\n'),
+                                                ('    private func refreshNetworkSummary() {\n'
+                                                 '        let name = ssidField.text ?? ""\n'
+                                                 '        connectionHelp.isHidden = false\n',
+                                                 '    @objc private func localModeChanged() {\n'
+                                                 '        guard !running, !waitingForNetwork else { return }\n'
+                                                 '        UserDefaults.standard.set(localModeExperimentSwitch.isOn, '
+                                                 'forKey: "localModeExperimentV2")\n'
+                                                 '        refreshNetworkSummary()\n'
+                                                 '        log(localModeExperimentSwitch.isOn ? "[LocalMode v0.2] '
+                                                 'Enabled" : "[LocalMode v0.2] Disabled")\n'
+                                                 '        reloadVisibleSettings()\n'
+                                                 '    }\n'
+                                                 '    private func refreshNetworkSummary() {\n'
+                                                 '        let name = ssidField.text ?? ""\n'
+                                                 '        connectionHelp.isHidden = false\n'
+                                                 '        if modeControl.selectedSegmentIndex == 1 {\n'
+                                                 '            connectionHelp.text = localModeExperimentSwitch.isOn\n'
+                                                 '                ? "本機迴路實驗：選擇瀏覽器輸出並關閉區域網路接收頁。仍需有效 MFi 身份。"\n'
+                                                 '                : CWL("先在系统设置连接 Wi-Fi，再在 CarWithin 选择对应预设。")\n'
+                                                 '            if localModeExperimentSwitch.isOn {\n'
+                                                 '                networkSummary.text = localModeExperiment ? '
+                                                 '"LocalMode v0.2：127.0.0.1" : "LocalMode：請關閉區域網路接收頁並選擇瀏覽器"\n'
+                                                 '                return\n'
+                                                 '            }\n'
+                                                 '        }\n'),
+                                                ('        clearStartupHint()\n        updateCheckTask?.cancel()\n',
+                                                 '        clearStartupHint()\n'
+                                                 '        if modeControl.selectedSegmentIndex == 1 && '
+                                                 'localModeExperimentSwitch.isOn && !localModeExperiment {\n'
+                                                 '            statusLabel.text = "LocalMode：請選擇瀏覽器輸出並關閉區域網路接收頁。"\n'
+                                                 '            log("[LocalMode v0.2] Startup blocked: external output '
+                                                 'enabled")\n'
+                                                 '            revealSettings(output: true)\n'
+                                                 '            return\n'
+                                                 '        }\n'
+                                                 '        if localModeExperiment {\n'
+                                                 '            log("[LocalMode v0.2] Starting loopback; MFi identity '
+                                                 'present: \\(identity != nil)")\n'
+                                                 '        }\n'
+                                                 '        updateCheckTask?.cancel()\n'),
+                                                ('        let headingText = NSMutableAttributedString(string: title)\n',
+                                                 '        let headingText = NSMutableAttributedString(string: title + '
+                                                 '(local ? " · LocalMode v0.2" : ""))\n'),
+                                                ('        bluetoothSetupSwitch.isEnabled = value\n',
+                                                 '        bluetoothSetupSwitch.isEnabled = value\n'
+                                                 '        localModeExperimentSwitch.isEnabled = value\n'),
+                                                ('            connection.append(.page(CWL("Wi-Fi 预设"), icon: '
+                                                 '("list.bullet", .systemBlue), detail:',
+                                                 '            connection.append(.control("免 Wi-Fi 本機模式（實驗）", icon: '
+                                                 '("iphone.radiowaves.left.and.right", .systemIndigo), '
+                                                 'localModeExperimentSwitch))\n'
+                                                 '            connection.append(.page(CWL("Wi-Fi 预设"), icon: '
+                                                 '("list.bullet", .systemBlue), detail:'),
+                                                ('    private func diagnosticsSection() -> SettingsSection {\n',
+                                                 '    private func importLocalIdentity() {\n'
+                                                 '        guard !running, !waitingForNetwork, identity == nil else {\n'
+                                                 '            alert("MFi 身份", "請先停止 CarPlay；已有有效身份時不覆寫。")\n'
+                                                 '            return\n'
+                                                 '        }\n'
+                                                 '        do {\n'
+                                                 '            guard let documents = FileManager.default.urls(for: '
+                                                 '.documentDirectory, in: .userDomainMask).first else {\n'
+                                                 '                alert("MFi 身份", "無法取得本機文件目錄。")\n'
+                                                 '                return\n'
+                                                 '            }\n'
+                                                 '            let directory = '
+                                                 'documents.appendingPathComponent("IdentityImport", isDirectory: '
+                                                 'true)\n'
+                                                 '            try FileManager.default.createDirectory(at: directory, '
+                                                 'withIntermediateDirectories: true, attributes: nil)\n'
+                                                 '            let files = ["certificate.p7b", "leaf.cer", '
+                                                 '"private.x963"]\n'
+                                                 '            guard files.allSatisfy({ '
+                                                 'FileManager.default.fileExists(atPath: '
+                                                 'directory.appendingPathComponent($0).path) }) else {\n'
+                                                 '                alert("準備自己的 MFi 身份", "請將你有權使用的三個身份檔案放入『檔案 → 我的 '
+                                                 'iPhone → CarWithin LocalMode → IdentityImport』，再按一次匯入。請保留自己的安全備份，勿上傳 '
+                                                 'GitHub。")\n'
+                                                 '                return\n'
+                                                 '            }\n'
+                                                 '            identity = try '
+                                                 'AccessoryIdentityStore.importFromDocuments()\n'
+                                                 '            log("[LocalMode v0.2] User-provided MFi identity loaded; '
+                                                 'local validation passed")\n'
+                                                 '            modeChanged()\n'
+                                                 '            reloadVisibleSettings()\n'
+                                                 '            alert("匯入成功", "本機自檢通過；實際 CarPlay 認證仍須測試。")\n'
+                                                 '        } catch {\n'
+                                                 '            log("[LocalMode v0.2] MFi import failed")\n'
+                                                 '            alert("匯入失敗", error.localizedDescription)\n'
+                                                 '        }\n'
+                                                 '    }\n'
+                                                 '    private func diagnosticsSection() -> SettingsSection {\n'),
+                                                ('            .info(CWL("MFi 身份"), identity != nil ? CWL("已载入") : '
+                                                 'CWL("未载入"))\n',
+                                                 '            .info(CWL("MFi 身份"), identity != nil ? CWL("已载入") : '
+                                                 'CWL("未载入")),\n'
+                                                 '            .info("LocalMode", localModeExperiment ? "127.0.0.1" : '
+                                                 '"未啟用 / 條件未滿足"),\n'
+                                                 '            .action("匯入自己持有的 MFi 身份", icon: ("lock.shield", '
+                                                 '.systemBlue)) { [unowned self] in self.importLocalIdentity() }\n')],
+           'App/SameDeviceProbe.swift': [('        let wifi = try AccessoryMessages.WiFi(ssid: configuration.ssid, '
+                                          'password: configuration.password, channel: configuration.wifiChannel)',
+                                          '        // LOCAL_MODE_EXPERIMENT_V2\n'
+                                          '        let wifi: AccessoryMessages.WiFi? = configuration.address == '
+                                          '"127.0.0.1"\n'
+                                          '            ? nil : try AccessoryMessages.WiFi(ssid: configuration.ssid, '
+                                          'password: configuration.password, channel: configuration.wifiChannel)\n'
+                                          '        if wifi == nil { onLog?("[LocalMode] Sending session request '
+                                          'without Wi-Fi group") }')],
+           'App/Info.plist': [('\t<key>CFBundleDisplayName</key>\n\t<string>CarWithin</string>',
+                               '\t<key>CFBundleDisplayName</key>\n'
+                               '\t<string>CarWithin LocalMode</string>\n'
+                               '\t<!-- // LOCAL_MODE_EXPERIMENT_V2 -->\n'
+                               '\t<key>UIFileSharingEnabled</key>\n'
+                               '\t<true/>\n'
+                               '\t<key>LSSupportsOpeningDocumentsInPlace</key>\n'
+                               '\t<true/>'),
+                              ('\t<key>CFBundleVersion</key>\n\t<string>18</string>',
+                               '\t<key>CFBundleVersion</key>\n\t<string>19</string>')]}
 
           def main():
               p=argparse.ArgumentParser(description=__doc__)
@@ -105,10 +236,10 @@ jobs:
           fi
           mkdir -p package/Payload
           ditto "${apps[0]}" "package/Payload/$(basename "${apps[0]}")"
-          (cd package && /usr/bin/zip -qry ../CarWithin-LocalMode-v0.1-unsigned.ipa Payload)
+          (cd package && /usr/bin/zip -qry ../CarWithin-LocalMode-v0.2-unsigned.ipa Payload)
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: CarWithin-LocalMode-unsigned
-          path: CarWithin-LocalMode-v0.1-unsigned.ipa
+          name: CarWithin-LocalMode-v0.2-unsigned
+          path: CarWithin-LocalMode-v0.2-unsigned.ipa
           if-no-files-found: error
